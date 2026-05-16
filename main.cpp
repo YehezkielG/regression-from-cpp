@@ -3,6 +3,7 @@
 #include <random>
 #include <iomanip>
 #include <cmath>
+#include <set>
 
 using namespace std;
 
@@ -51,7 +52,6 @@ void printMatrix(const vector<vector<double>>& matrix) {
         }
         cout << "]\n";
     }
-    cout << "------------------\n";
 }
 
 vector<vector <double>> Matsub(const vector<vector <double>>& A, const vector<vector <double>>& B){
@@ -94,23 +94,38 @@ vector<vector <double>> MataddSca(const double s, const vector<vector <double>>&
     return mat_add_sca;
 }
 
-double Matsum(vector<double> A){
-    double results = 0;
-    for(int i=0; i<A.size(); i++){
-        results+=A[i];
+vector<vector <double>> MatDivSca(const double s, const vector<vector <double>>& A){
+    vector<vector <double>> mat_div_sca(A.size(), vector(A[0].size(), 0.0));
+    for(int i=0; i<mat_div_sca.size(); i++){
+        for(int j=0; j<mat_div_sca[0].size(); j++){
+            mat_div_sca[i][j] = A[i][j] / s;
+        }
     }
-    return results;
+    return mat_div_sca;
 }
 
-void initialize_weights_random(vector<vector<double>>& weights, int n_features) {
-        random_device rd;
-        mt19937 gen(rd());
+
+vector<vector <double>> Matsum(const vector <vector<double>>& A){
+    vector<double> rows(A[0].size(), 0.0);
+    for(int i=0; i<A.size(); i++){
+        for(int j=0; j<A[0].size(); j++){
+            rows[j] += A[i][j];
+        }
+    }
+    return {rows};
+}
+
+static mt19937 global_rng(random_device{}());
+
+void set_seed(int seed){
+    global_rng.seed(static_cast<mt19937::result_type>(seed));
+}
+
+void initialize_parameters(vector<vector<double>>& weights, int n_features) {
         uniform_real_distribution<double> dist(-0.01, 0.01);
-
         weights.assign(n_features, vector<double>(1));
-
         for (int i = 0; i < n_features; ++i) {
-            weights[i][0] = dist(gen);
+            weights[i][0] = dist(global_rng);
         }
 }
 
@@ -125,7 +140,6 @@ double clip(double epsilon, double data){
     }
 }
 
-
 vector<vector<double>> MatClip(const vector<vector<double>>& A) {
     vector<vector <double>> MatClipped(A.size(), vector(A[0].size(), 0.0));
     for(int i=0; i<MatClipped.size(); i++){
@@ -136,24 +150,45 @@ vector<vector<double>> MatClip(const vector<vector<double>>& A) {
     return MatClipped;
 }
 
+vector<vector <double>> one_hot(const vector<double>& vec){
+    set<int> sets(vec.begin(), vec.end());
+    int K = sets.size();
+    int m = vec.size();
+    vector<vector <double>> result(m, vector(K, 0.0));
+    for(int i=0; i<m; i++){
+        result[i][vec[i]] = 1;
+    }
+    return result;   
+}
+
+vector<double> softmax(const vector<double>& row){
+    vector<double> ezi;
+    double sumezi = 0;
+    for(int i=0; i<row.size(); i++){
+            ezi.push_back(exp(row[i]));
+            sumezi += exp(row[i]);
+        }
+    return MatDivSca(sumezi,{ezi})[0];
+}
+
 class LinearRegression{
     public:
     vector<vector<double>> weights;
-    double bias;
+    vector<vector<double>> bias;
     double learning_rate;
     int epochs;
     int n;
- 
+
     LinearRegression(double lr = 0.01, int iter = 1000) {
         this->learning_rate = lr;
         this->epochs = iter;
     }
 
-    void fit(const vector <vector <double>>& X, const vector <vector <double>>& Y){
+    virtual void fit(const vector <vector <double>>& X, const vector <vector <double>>& Y){
         this->n = X[0].size();
-        initialize_weights_random(this->weights, n);
-        this->bias = 0;
-        for(int i=0; i<this->epochs; i++){
+        initialize_parameters(this->weights, n);
+        initialize_parameters(this->bias,1);
+        for(int i=1; i<=this->epochs; i++){
             vector <vector<double>> y_hat = predict(X);
             if(i%100==0){
                 cout <<"Epoch "<<i<<" loss: "<< setprecision(10) << this->lossCost(y_hat, Y) << "\n";
@@ -163,14 +198,15 @@ class LinearRegression{
     }
 
     virtual vector <vector<double>> predict(const vector<vector <double>>& X){
-        return MataddSca(this->bias, Matmul(X, this->weights));
+        double bias = this->bias[0][0];
+        return MataddSca(bias, Matmul(X, this->weights));
     }
 
     void gradient_decent(const vector<vector <double>>& X, const vector<vector <double>>& y_hat, const vector<vector <double>>& y){
         vector <vector<double>> dw = MatMulSca(1.0 / (this->n), Matmul(Transpose(X), Matsub(y_hat, y)));
-        double db = Matsum(Flatten(Matsub(y_hat, y)));
+        vector<vector<double>> db = MatMulSca(1.0/(this->n), Matsum(Matsub(y_hat, y)));
         this->weights = Matsub(this->weights, MatMulSca(this->learning_rate, dw));
-        this->bias = this->bias - this->learning_rate*db;
+        this->bias = Matsub(this->bias, MatMulSca(this->learning_rate, db));
     }
 
     virtual double lossCost(const vector <vector <double>>& y_hat, const vector <vector <double>>& y){
@@ -192,7 +228,8 @@ class LogisticRegression : public LinearRegression{
         return 1.0 / (1 + exp(-x));
     }
     vector <vector<double>> predict(const vector<vector <double>>& X) override {
-        vector<vector<double>> predicts = MataddSca( this->bias, Matmul(X, this->weights));
+        double bias = this->bias[0][0];
+        vector<vector<double>> predicts = MataddSca(bias, Matmul(X, this->weights));
         for(int i=0; i<predicts.size(); i++){
             for(int j=0; j<predicts[0].size(); j++){
                 predicts[i][j] = sigmoid(predicts[i][j]);
@@ -202,6 +239,7 @@ class LogisticRegression : public LinearRegression{
     }
 
     double lossCost(const vector <vector <double>>& y_hat, const vector <vector <double>>& y){
+        // Entropy Loss
         float epsilon = 1e-9;
         vector<vector<double>> y_hat_clipped = MatClip(y_hat);
         double error = 0;
@@ -214,45 +252,108 @@ class LogisticRegression : public LinearRegression{
     }
 };
 
+class SoftmaxRegression : public LinearRegression{
+    public:
+    using LinearRegression::LinearRegression;
+    
+    void fit(const vector <vector <double>>& X, const vector <vector <double>>& Y){
+        vector <vector<double>> y_one_hot = one_hot(Flatten(Y));
+        int K = y_one_hot[0].size();
+        this->n = X[0].size();
+        for(int i=0; i<this->n; i++){
+            vector <vector <double>>row;
+            initialize_parameters(row, K);
+            this->weights.push_back(Flatten(row));
+        }
+        initialize_parameters(this->bias,K);
+        this->bias = {Flatten(this->bias)};
+        
+        for(int i=1; i<=this->epochs; i++){
+            vector <vector<double>> y_hat = predict(X);
+            if(i%100==0){
+                cout <<"Epoch "<<i<<" loss: "<< setprecision(10) << this->lossCost(y_hat, y_one_hot) << "\n";
+            }
+            gradient_decent(X, y_hat, y_one_hot);
+        }
+    }
+
+    vector<vector<double>> probs(const vector<vector<double>>& preds){
+        vector<vector<double>> results;
+        for(int i=0; i<preds.size(); i++){
+            results.push_back(softmax(preds[i]));
+        }
+        return results;
+    }
+
+    virtual vector <vector<double>> predict(const vector<vector <double>>& X){
+        vector<vector <double>> matmul = Matmul(X, this->weights);
+        vector<vector <double>> biasBroadcast(matmul.size(), this->bias[0]);
+        return probs(Matadd(matmul, biasBroadcast));
+    }
+
+    double lossCost(const vector <vector <double>>& y_hat, const vector <vector <double>>& y){
+        // Categorical Entropy Loss
+        vector <vector <double>>yy_hat_log(y_hat.size(), vector<double>(y_hat[0].size(), 0.0));
+           for(int i=0; i<yy_hat_log.size(); i++){
+            for(int j=0; j<yy_hat_log[0].size(); j++){
+                yy_hat_log[i][j] = log(y_hat[i][j]) * y[i][j];
+            }   
+        }
+        double sum = 0;
+        vector <vector<double>> error = Matsum(yy_hat_log);
+        for(int i=0; i<y_hat[0].size(); i++){
+            sum+=error[0][i];
+        }
+        return 1.0/this->n * (-sum);
+    }
+};
 
 int main(){
-    std::cout << "=== UJICOBA LINEAR REGRESSION (Harga Rumah) ===\n\n";
+    set_seed(97);
+    vector<vector<double>> X = {
+        // Class 0: Clear (Hot, Dry, Calm wind)
+        {0.90, 0.20, 0.10},
+        {0.85, 0.25, 0.15},
+        {0.80, 0.30, 0.20},
+        {0.95, 0.15, 0.05},
 
-    // Data Training
-    std::vector<std::vector<double>> X = {
-        {50.0, 2.0},   // Rumah kecil, 2 kamar
-        {100.0, 3.0},  // Rumah sedang, 3 kamar
-        {45.0, 1.0},   // Rumah mungil, 1 kamar
-        {120.0, 4.0},  // Rumah besar, 4 kamar
-        {80.0, 3.0}    // Rumah lumayan, 3 kamar
+        // Class 1: Rainy (Cold, Very Humid, Strong wind)
+        {0.20, 0.90, 0.85},
+        {0.25, 0.85, 0.80},
+        {0.15, 0.95, 0.90},
+        {0.30, 0.80, 0.75},
+
+        // Class 2: Cloudy (Cool, Slightly Humid, Moderate wind)
+        {0.50, 0.60, 0.40},
+        {0.45, 0.65, 0.45},
+        {0.55, 0.55, 0.35},
+        {0.40, 0.70, 0.50}
     };
 
-    std::vector<std::vector<double>> y = {
-        {5.0},   // 500 Juta
-        {12.0},  // 1.2 Miliar
-        {4.0},   // 400 Juta
-        {15.0},  // 1.5 Miliar
-        {9.0}    // 900 Juta
+    // Let your fit() function convert it to One-Hot later!
+    vector<vector<double>> y = {
+        {0}, {0}, {0}, {0}, // Clear
+        {1}, {1}, {1}, {1}, // Rainy
+        {2}, {2}, {2}, {2}  // Cloudy
     };
 
-    // Data Testing: Coba tebak rumah dengan luas 90m2 dan 3 kamar!
-    std::vector<std::vector<double>> X_test = {
-        {90.0, 3.0} 
-    };
-    
-    // (Panggil model Linear di sini)
-    LinearRegression model(0.0001, 1500);
-
+    // Initialize Softmax Model (Learning Rate 0.1, Epoch 2000)
+    SoftmaxRegression model(0.1, 2000);
     model.fit(X, y);
 
-    cout<<"Prediksi data Test"<<endl;
+    vector<vector<double>> X_test = {
+        {0.88, 0.22, 0.12}, // Pattern similar to Clear -> Class 0 probability should be high
+        {0.18, 0.92, 0.88}, // Pattern similar to Rainy -> Class 1 probability should be high
+        {0.48, 0.62, 0.42}  // Pattern similar to Cloudy -> Class 2 probability should be high
+    };
+
+    cout << "Predictions for test data (probabilities for 3 classes):\n";
     vector<vector<double>> prediksi = model.predict(X_test);
     printMatrix(prediksi);
 
-    cout<<"\n\nweigts"<<endl;
+    cout << "\n\nweights" << endl;
     printMatrix(model.weights);
-    cout<<"biases"<<endl;
-    cout<<model.bias<<endl;
-
+    cout << "biases" << endl;
+    printMatrix(model.bias);
     return 0;
 }
